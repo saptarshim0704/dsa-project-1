@@ -1,0 +1,17 @@
+insert 0 Hello
+insert 5 " World"
+delete 0 6
+undo
+undo
+redo
+insert 0 X
+redo
+undo
+clear
+undo
+redo
+history
+save document.txt
+show
+help
+quit
