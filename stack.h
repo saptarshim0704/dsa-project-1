@@ -63,6 +63,21 @@ void initializeStack(Stack *s);
 bool push(Stack *s, OperationType type, const char *text, size_t position);
 
 /**
+ * @brief Pushes an operation by adopting an existing heap-allocated text pointer.
+ *
+ * Avoids redundant memory allocation when transferring operations between
+ * Undo and Redo stacks. On success, the stack takes ownership of `text`.
+ * On failure, ownership remains with the caller.
+ *
+ * @param s Pointer to the Stack.
+ * @param type Operation type (OP_INSERT or OP_DELETE).
+ * @param text Dynamically allocated string (ownership transferred to stack on success).
+ * @param position Document index where the operation occurred.
+ * @return true on successful push, false if memory allocation for node fails.
+ */
+bool pushAdopt(Stack *s, OperationType type, char *text, size_t position);
+
+/**
  * @brief Pops the top operation from the stack.
  *
  * MEMORY OWNERSHIP:

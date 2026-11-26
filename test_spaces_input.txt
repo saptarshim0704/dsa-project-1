@@ -1,5 +1,0 @@
-insert 0 Hello
-insert 5  World
-insert 11  From C
-show
-quit

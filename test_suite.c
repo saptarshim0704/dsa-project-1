@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include <assert.h>
 
 #include "stack.h"
@@ -276,6 +277,75 @@ static void testEdgeCases(void) {
     freeEditor(&ed2);
 }
 
+/* ========================================================================= */
+/* 4. RELIABILITY AND NEW FEATURES TESTS                                     */
+/* ========================================================================= */
+static void testReliabilityAndNewFeatures(void) {
+    printf("\n--- Running Reliability & New Features Tests ---\n");
+    TextEditor ed;
+    initEditor(&ed);
+
+    /* Test 1: Deletion safe bounds checking against integer overflow */
+    insertText(&ed, 0, "Testing Overflow");
+    TEST_ASSERT(!deleteText(&ed, SIZE_MAX, 1), "Delete with pos = SIZE_MAX should safely fail without overflow");
+    TEST_ASSERT(!deleteText(&ed, 2, SIZE_MAX), "Delete with count = SIZE_MAX should safely fail without overflow");
+    TEST_ASSERT(!applyDelete(&ed, SIZE_MAX, 1, NULL), "applyDelete with pos = SIZE_MAX safely fails");
+    TEST_ASSERT(!applyDelete(&ed, 2, SIZE_MAX, NULL), "applyDelete with count = SIZE_MAX safely fails");
+
+    /* Test 2: Word Count calculation */
+    TEST_ASSERT(getWordCount("") == 0, "Word count of empty string is 0");
+    TEST_ASSERT(getWordCount("   \t \n  ") == 0, "Word count of whitespace-only string is 0");
+    TEST_ASSERT(getWordCount("SingleWord") == 1, "Word count of single word is 1");
+    TEST_ASSERT(getWordCount("  Hello   World  From  C11  ") == 4, "Word count of spaced text is 4");
+    TEST_ASSERT(getWordCount(ed.document) == 2, "Word count of 'Testing Overflow' is 2");
+
+    /* Test 3: Document Status Lifecycle */
+    TextEditor edStatus;
+    initEditor(&edStatus);
+    TEST_ASSERT(edStatus.status == DOC_NEW, "Initial editor status is DOC_NEW");
+    TEST_ASSERT(strcmp(getDocumentStatusStr(edStatus.status), "New") == 0, "Status string is 'New'");
+
+    insertText(&edStatus, 0, "Sample");
+    TEST_ASSERT(edStatus.status == DOC_MODIFIED, "Status after insertText is DOC_MODIFIED");
+    TEST_ASSERT(strcmp(getDocumentStatusStr(edStatus.status), "Modified") == 0, "Status string is 'Modified'");
+
+    saveDocument(&edStatus, "document.txt");
+    TEST_ASSERT(edStatus.status == DOC_SAVED, "Status after saveDocument is DOC_SAVED");
+    TEST_ASSERT(strcmp(getDocumentStatusStr(edStatus.status), "Saved") == 0, "Status string is 'Saved'");
+
+    deleteText(&edStatus, 0, 1);
+    TEST_ASSERT(edStatus.status == DOC_MODIFIED, "Status after deleteText is DOC_MODIFIED");
+
+    undo(&edStatus);
+    TEST_ASSERT(edStatus.status == DOC_MODIFIED, "Status after undo is DOC_MODIFIED");
+
+    redo(&edStatus);
+    TEST_ASSERT(edStatus.status == DOC_MODIFIED, "Status after redo is DOC_MODIFIED");
+
+    loadDocument(&edStatus, "document.txt");
+    TEST_ASSERT(edStatus.status == DOC_SAVED, "Status after loadDocument is DOC_SAVED");
+
+    /* Test 4: pushAdopt ownership transfer */
+    Stack stackAdopt;
+    initializeStack(&stackAdopt);
+    char *heapStr = (char *)malloc(32);
+    strcpy(heapStr, "Adopted String");
+    TEST_ASSERT(pushAdopt(&stackAdopt, OP_INSERT, heapStr, 42), "pushAdopt successfully takes ownership");
+    TEST_ASSERT(stackAdopt.size == 1, "Stack size is 1 after pushAdopt");
+    TEST_ASSERT(strcmp(stackAdopt.top->text, "Adopted String") == 0, "Adopted text content matches");
+
+    OperationType poppedType;
+    char *poppedText = NULL;
+    size_t poppedPos = 0;
+    TEST_ASSERT(pop(&stackAdopt, &poppedType, &poppedText, &poppedPos), "Pop adopted string succeeds");
+    TEST_ASSERT(poppedText == heapStr, "Popped text pointer is the exact adopted heap pointer");
+    free(poppedText);
+    clearStack(&stackAdopt);
+
+    freeEditor(&ed);
+    freeEditor(&edStatus);
+}
+
 int main(void) {
     printf("====================================================\n");
     printf("        RUNNING DSA TEXT EDITOR TEST SUITE          \n");
@@ -284,6 +354,7 @@ int main(void) {
     testStackOperations();
     testRequiredScenario();
     testEdgeCases();
+    testReliabilityAndNewFeatures();
 
     printf("\n====================================================\n");
     printf("TEST SUMMARY: %d / %d Tests Passed (%.1f%%)\n",

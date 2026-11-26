@@ -1,0 +1,12 @@
+# Compiled binaries and object files
+*.exe
+*.o
+*.obj
+*.dll
+*.so
+*.dylib
+
+# Temporary test input/output files
+test_*_input.txt
+test_interactive_menu.txt
+test_save.txt

@@ -13,18 +13,31 @@
 #define DOCUMENT_CAPACITY 4096
 
 /**
+ * @brief Save/modification status of the current document.
+ */
+typedef enum {
+    DOC_NEW,        /* Document created but not yet modified or saved */
+    DOC_SAVED,      /* Document synchronized with saved file */
+    DOC_MODIFIED    /* Document has unsaved changes */
+} DocumentStatus;
+
+/**
  * @brief Text Editor structure.
  *
  * - document: Contiguous character buffer representing the text content.
  * - length: Current number of characters stored in the document.
  * - undoStack: Linked-list stack holding past operations available to undo.
  * - redoStack: Linked-list stack holding undone operations available to redo.
+ * - status: Current save/modification state (New, Saved, Modified).
+ * - filename: Last associated filename used for save/load.
  */
 typedef struct {
     char document[DOCUMENT_CAPACITY];
     size_t length;
     Stack undoStack;
     Stack redoStack;
+    DocumentStatus status;
+    char filename[256];
 } TextEditor;
 
 /**
@@ -55,7 +68,7 @@ bool applyInsert(TextEditor *editor, size_t pos, const char *text);
  * @brief Raw helper: Deletes characters from document without recording history.
  *
  * Shifts characters to the left using memmove.
- * Optionally extracts deleted characters into out_deleted_text.
+ * Uses safe range validation preventing integer overflow.
  *
  * @param editor Pointer to the TextEditor.
  * @param pos Position to delete from (0 <= pos < length).
@@ -68,7 +81,7 @@ bool applyDelete(TextEditor *editor, size_t pos, size_t count, char *out_deleted
 /**
  * @brief User operation: Inserts text at pos and records operation on Undo Stack.
  *
- * Clears the Redo Stack after successful insertion.
+ * Clears the Redo Stack after successful insertion and marks document as modified.
  *
  * @param editor Pointer to the TextEditor.
  * @param pos Position to insert text at.
@@ -80,7 +93,8 @@ bool insertText(TextEditor *editor, size_t pos, const char *text);
 /**
  * @brief User operation: Deletes text and records operation on Undo Stack.
  *
- * Clears the Redo Stack after successful deletion.
+ * Uses safe range validation preventing integer overflow.
+ * Clears the Redo Stack after successful deletion and marks document as modified.
  *
  * @param editor Pointer to the TextEditor.
  * @param pos Position to delete from.
@@ -93,7 +107,8 @@ bool deleteText(TextEditor *editor, size_t pos, size_t count);
  * @brief Reverts the most recent editing operation.
  *
  * Pops operation from Undo Stack, applies inverse action using raw helpers,
- * and pushes the operation onto Redo Stack. Displays updated document.
+ * transfers ownership directly to Redo Stack without redundant memory allocation,
+ * displays detailed feedback, and updates document status.
  *
  * @param editor Pointer to the TextEditor.
  * @return true on success, false if nothing to undo or on error.
@@ -104,7 +119,8 @@ bool undo(TextEditor *editor);
  * @brief Reapplies the most recently undone operation.
  *
  * Pops operation from Redo Stack, reapplies action using raw helpers,
- * and pushes operation back onto Undo Stack. Displays updated document.
+ * transfers ownership directly back to Undo Stack without redundant allocation,
+ * displays detailed feedback, and updates document status.
  *
  * @param editor Pointer to the TextEditor.
  * @return true on success, false if nothing to redo or on error.
@@ -115,7 +131,7 @@ bool redo(TextEditor *editor);
  * @brief Clears the entire document as an undoable deletion operation.
  *
  * Stores the full previous document in the Undo Stack so it can be undone.
- * Clears the Redo Stack.
+ * Clears the Redo Stack and marks document as modified.
  *
  * @param editor Pointer to the TextEditor.
  * @return true on success, false on error.
@@ -133,5 +149,25 @@ void displayDocument(const TextEditor *editor);
  * @param editor Pointer to the TextEditor.
  */
 void displayEditorHistory(const TextEditor *editor);
+
+/**
+ * @brief Displays comprehensive metrics and information about the document.
+ * @param editor Pointer to the TextEditor.
+ */
+void displayDocumentInfo(const TextEditor *editor);
+
+/**
+ * @brief Calculates total word count in the document text.
+ * @param text Input null-terminated string.
+ * @return Number of words separated by whitespace.
+ */
+size_t getWordCount(const char *text);
+
+/**
+ * @brief Returns human-readable label for document status.
+ * @param status DocumentStatus enum value.
+ * @return "New", "Saved", or "Modified".
+ */
+const char *getDocumentStatusStr(DocumentStatus status);
 
 #endif /* EDITOR_H */

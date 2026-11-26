@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 void initEditor(TextEditor *editor) {
     if (editor == NULL) {
@@ -9,6 +10,8 @@ void initEditor(TextEditor *editor) {
     }
     editor->document[0] = '\0';
     editor->length = 0;
+    editor->status = DOC_NEW;
+    editor->filename[0] = '\0';
     initializeStack(&editor->undoStack);
     initializeStack(&editor->redoStack);
 }
@@ -21,6 +24,8 @@ void freeEditor(TextEditor *editor) {
     clearStack(&editor->redoStack);
     editor->document[0] = '\0';
     editor->length = 0;
+    editor->status = DOC_NEW;
+    editor->filename[0] = '\0';
 }
 
 bool applyInsert(TextEditor *editor, size_t pos, const char *text) {
@@ -68,8 +73,12 @@ bool applyDelete(TextEditor *editor, size_t pos, size_t count, char *out_deleted
         return true;
     }
 
-    /* Range check: cannot delete past document length */
-    if (pos >= editor->length || pos + count > editor->length) {
+    /*
+     * Safe range validation preventing integer overflow:
+     * - pos must be strictly less than editor->length (character must exist).
+     * - count must not exceed remaining characters (editor->length - pos).
+     */
+    if (pos >= editor->length || count > editor->length - pos) {
         return false;
     }
 
@@ -96,7 +105,7 @@ bool insertText(TextEditor *editor, size_t pos, const char *text) {
 
     size_t textLen = strlen(text);
     if (textLen == 0) {
-        /* Empty insertion is a no-op */
+        /* Empty insertion is a safe no-op */
         return true;
     }
 
@@ -131,8 +140,9 @@ bool insertText(TextEditor *editor, size_t pos, const char *text) {
         return false;
     }
 
-    /* Any new edit invalidates redo history */
+    /* Any new edit invalidates redo history and marks document modified */
     clearStack(&editor->redoStack);
+    editor->status = DOC_MODIFIED;
 
     return true;
 }
@@ -146,14 +156,17 @@ bool deleteText(TextEditor *editor, size_t pos, size_t count) {
         return true;
     }
 
+    /*
+     * Safe range validation preventing integer overflow:
+     */
     if (pos >= editor->length) {
         printf("Error: Invalid position %zu. Document length is %zu.\n", pos, editor->length);
         return false;
     }
 
-    if (pos + count > editor->length) {
-        printf("Error: Deletion range [%zu, %zu) exceeds document length %zu.\n",
-               pos, pos + count, editor->length);
+    if (count > editor->length - pos) {
+        printf("Error: Deletion count %zu exceeds available characters from position %zu (remaining: %zu).\n",
+               count, pos, editor->length - pos);
         return false;
     }
 
@@ -168,19 +181,18 @@ bool deleteText(TextEditor *editor, size_t pos, size_t count) {
     deletedText[count] = '\0';
 
     /* Record deletion operation on Undo Stack before modifying document */
-    if (!push(&editor->undoStack, OP_DELETE, deletedText, pos)) {
+    if (!pushAdopt(&editor->undoStack, OP_DELETE, deletedText, pos)) {
         free(deletedText);
         printf("Error: Memory allocation failed for undo history.\n");
         return false;
     }
 
-    free(deletedText);
-
     /* Apply deletion */
     applyDelete(editor, pos, count, NULL);
 
-    /* Any new edit invalidates redo history */
+    /* Any new edit invalidates redo history and marks document modified */
     clearStack(&editor->redoStack);
+    editor->status = DOC_MODIFIED;
 
     return true;
 }
@@ -220,31 +232,38 @@ bool undo(TextEditor *editor) {
 
     if (!success) {
         /* Rollback: restore operation back to undo stack if apply failed */
-        push(&editor->undoStack, type, text, pos);
-        free(text);
+        pushAdopt(&editor->undoStack, type, text, pos);
         return false;
     }
 
     /*
      * Push the undone operation onto Redo Stack.
-     * If pushing to redo fails, revert document edit and restore to undo stack.
+     * Use pushAdopt to transfer ownership of 'text' directly without redundant allocation!
      */
-    if (!push(&editor->redoStack, type, text, pos)) {
+    if (!pushAdopt(&editor->redoStack, type, text, pos)) {
+        /* Revert document modification and restore to undo stack */
         if (type == OP_INSERT) {
             applyInsert(editor, pos, text);
         } else {
             applyDelete(editor, pos, strlen(text), NULL);
         }
-        push(&editor->undoStack, type, text, pos);
-        free(text);
+        pushAdopt(&editor->undoStack, type, text, pos);
         printf("Error: Memory allocation failed during undo.\n");
         return false;
     }
 
-    /* We are done with popped text; push created its own copy */
-    free(text);
+    editor->status = DOC_MODIFIED;
 
+    /* Clear, readable user feedback */
+    printf("\n========== UNDO ==========\n\n");
+    printf("Last operation:\n");
+    printf("Operation Type: %s\n", (type == OP_INSERT) ? "INSERT" : "DELETE");
+    printf("Affected Text : \"%s\"\n", text);
+    printf("Position      : %zu\n\n", pos);
+    printf("Undo completed successfully.\n\n");
+    printf("Updated document:\n");
     displayDocument(editor);
+
     return true;
 }
 
@@ -278,31 +297,35 @@ bool redo(TextEditor *editor) {
 
     if (!success) {
         /* Rollback: restore operation back to redo stack */
-        push(&editor->redoStack, type, text, pos);
-        free(text);
+        pushAdopt(&editor->redoStack, type, text, pos);
         return false;
     }
 
     /*
      * Push re-applied operation back onto Undo Stack.
-     * If pushing to undo fails, revert document edit and restore to redo stack.
+     * Adopt 'text' without redundant allocation.
      */
-    if (!push(&editor->undoStack, type, text, pos)) {
+    if (!pushAdopt(&editor->undoStack, type, text, pos)) {
+        /* Revert document edit and restore to redo stack */
         if (type == OP_INSERT) {
             applyDelete(editor, pos, strlen(text), NULL);
         } else {
             applyInsert(editor, pos, text);
         }
-        push(&editor->redoStack, type, text, pos);
-        free(text);
+        pushAdopt(&editor->redoStack, type, text, pos);
         printf("Error: Memory allocation failed during redo.\n");
         return false;
     }
 
-    /* Free caller-owned text */
-    free(text);
+    editor->status = DOC_MODIFIED;
 
+    /* Clear, readable user feedback */
+    printf("\n========== REDO ==========\n\n");
+    printf("Restoring previous operation...\n\n");
+    printf("Redo completed successfully.\n\n");
+    printf("Updated document:\n");
     displayDocument(editor);
+
     return true;
 }
 
@@ -340,8 +363,88 @@ void displayEditorHistory(const TextEditor *editor) {
     if (editor == NULL) {
         return;
     }
-    printf("\n================ EDIT HISTORY ================\n");
-    displayHistory(&editor->undoStack, "Undo Stack");
-    displayHistory(&editor->redoStack, "Redo Stack");
-    printf("==============================================\n\n");
+    printf("\n========== EDITING HISTORY ==========\n\n");
+
+    displayHistory(&editor->undoStack, "UNDO STACK");
+    if (!isEmpty(&editor->undoStack)) {
+        const StackNode *nextUndo = editor->undoStack.top;
+        printf("Next Undo will revert: %s \"%s\" at position %zu\n\n",
+               (nextUndo->type == OP_INSERT) ? "Insert" : "Delete",
+               nextUndo->text, nextUndo->position);
+    } else {
+        printf("Next Undo: None (Undo stack is empty)\n\n");
+    }
+
+    displayHistory(&editor->redoStack, "REDO STACK");
+    if (!isEmpty(&editor->redoStack)) {
+        const StackNode *nextRedo = editor->redoStack.top;
+        printf("Next Redo will reapply: %s \"%s\" at position %zu\n\n",
+               (nextRedo->type == OP_INSERT) ? "Insert" : "Delete",
+               nextRedo->text, nextRedo->position);
+    } else {
+        printf("Next Redo: None (Redo stack is empty)\n\n");
+    }
+
+    printf("=====================================\n\n");
+}
+
+size_t getWordCount(const char *text) {
+    if (text == NULL) {
+        return 0;
+    }
+
+    size_t count = 0;
+    bool inWord = false;
+
+    for (size_t i = 0; text[i] != '\0'; i++) {
+        if (!isspace((unsigned char)text[i])) {
+            if (!inWord) {
+                inWord = true;
+                count++;
+            }
+        } else {
+            inWord = false;
+        }
+    }
+
+    return count;
+}
+
+const char *getDocumentStatusStr(DocumentStatus status) {
+    switch (status) {
+        case DOC_NEW:
+            return "New";
+        case DOC_SAVED:
+            return "Saved";
+        case DOC_MODIFIED:
+            return "Modified";
+        default:
+            return "Unknown";
+    }
+}
+
+void displayDocumentInfo(const TextEditor *editor) {
+    if (editor == NULL) {
+        return;
+    }
+
+    printf("\n========== DOCUMENT INFORMATION ==========\n");
+    printf("Content                 : ");
+    if (editor->length == 0) {
+        printf("(empty)\n");
+    } else {
+        printf("\"%s\"\n", editor->document);
+    }
+    printf("Total Characters        : %zu\n", editor->length);
+    printf("Total Words             : %zu\n", getWordCount(editor->document));
+    printf("Document Capacity       : %d characters\n", DOCUMENT_CAPACITY - 1);
+    printf("Remaining Capacity      : %zu characters\n",
+           (DOCUMENT_CAPACITY - 1 >= editor->length) ? ((DOCUMENT_CAPACITY - 1) - editor->length) : 0);
+    printf("Undo History Count      : %zu\n", editor->undoStack.size);
+    printf("Redo History Count      : %zu\n", editor->redoStack.size);
+    printf("Current Save Status     : %s\n", getDocumentStatusStr(editor->status));
+    if (editor->filename[0] != '\0') {
+        printf("Associated File         : %s\n", editor->filename);
+    }
+    printf("==========================================\n\n");
 }

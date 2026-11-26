@@ -4,7 +4,7 @@
 #include <string.h>
 #include <errno.h>
 
-bool saveDocument(const TextEditor *editor, const char *filename) {
+bool saveDocument(TextEditor *editor, const char *filename) {
     if (editor == NULL || filename == NULL || strlen(filename) == 0) {
         printf("Error: Invalid argument for saving document.\n");
         return false;
@@ -32,6 +32,10 @@ bool saveDocument(const TextEditor *editor, const char *filename) {
                filename, strerror(errno));
         return false;
     }
+
+    editor->status = DOC_SAVED;
+    strncpy(editor->filename, filename, sizeof(editor->filename) - 1);
+    editor->filename[sizeof(editor->filename) - 1] = '\0';
 
     printf("Document successfully saved to '%s' (%zu bytes).\n",
            filename, editor->length);
@@ -85,6 +89,9 @@ bool loadDocument(TextEditor *editor, const char *filename) {
 
     memcpy(editor->document, tempBuffer, totalRead + 1);
     editor->length = totalRead;
+    editor->status = DOC_SAVED;
+    strncpy(editor->filename, filename, sizeof(editor->filename) - 1);
+    editor->filename[sizeof(editor->filename) - 1] = '\0';
 
     printf("Document successfully loaded from '%s' (%zu characters). History cleared.\n",
            filename, editor->length);

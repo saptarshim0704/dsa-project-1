@@ -41,6 +41,29 @@ bool push(Stack *s, OperationType type, const char *text, size_t position) {
     return true;
 }
 
+bool pushAdopt(Stack *s, OperationType type, char *text, size_t position) {
+    if (s == NULL || text == NULL) {
+        return false;
+    }
+
+    /* Allocate node only; adopts text pointer without re-allocation */
+    StackNode *node = (StackNode *)malloc(sizeof(StackNode));
+    if (node == NULL) {
+        return false;
+    }
+
+    node->text = text;
+    node->type = type;
+    node->position = position;
+
+    /* Push onto linked list (at top) */
+    node->next = s->top;
+    s->top = node;
+    s->size++;
+
+    return true;
+}
+
 bool pop(Stack *s, OperationType *type, char **text, size_t *position) {
     if (s == NULL || s->top == NULL) {
         return false;
@@ -94,22 +117,23 @@ void clearStack(Stack *s) {
 }
 
 void displayHistory(const Stack *s, const char *stackName) {
-    const char *title = (stackName != NULL) ? stackName : "Stack";
-    printf("--- %s (Total operations: %zu) ---\n", title, (s != NULL) ? s->size : 0);
+    const char *title = (stackName != NULL) ? stackName : "STACK";
+    printf("%s\n", title);
+    printf("-------------------------------------\n");
 
     if (s == NULL || s->top == NULL) {
-        printf("  (Empty - no operations)\n\n");
+        printf("(Empty - No operations recorded)\n\n");
         return;
     }
 
-    printf("  [TOP OF STACK - Next operation to be processed]\n");
+    printf("TOP\n");
     const StackNode *curr = s->top;
     size_t step = 1;
     while (curr != NULL) {
-        const char *typeStr = (curr->type == OP_INSERT) ? "INSERT" : "DELETE";
-        printf("  %zu. %s at position %zu: \"%s\"\n",
-               step++, typeStr, curr->position, curr->text);
+        const char *typeStr = (curr->type == OP_INSERT) ? "Insert" : "Delete";
+        printf("%zu. %s \"%s\" at position %zu\n",
+               step++, typeStr, curr->text, curr->position);
         curr = curr->next;
     }
-    printf("  [BOTTOM OF STACK]\n\n");
+    printf("BOTTOM\n\n");
 }
